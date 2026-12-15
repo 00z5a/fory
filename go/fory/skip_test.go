@@ -18,6 +18,7 @@
 package fory
 
 import (
+	"math/big"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -243,4 +244,68 @@ func TestSkipCollectionConsumesNullElementFlag(t *testing.T) {
 			require.Equal(t, byte(0x7f), f.readCtx.Buffer().ReadByte(f.readCtx.Err()))
 		})
 	}
+}
+
+func TestSkipDecimalConsumesExactEncoding(t *testing.T) {
+	bigValue, ok := new(big.Int).SetString("123456789012345678901234567890", 10)
+	require.True(t, ok)
+	tests := []struct {
+		name     string
+		scale    int32
+		unscaled *big.Int
+	}{
+		{name: "zero", scale: 0, unscaled: big.NewInt(0)},
+		{name: "small_positive", scale: 2, unscaled: big.NewInt(12345)},
+		{name: "small_negative", scale: -3, unscaled: big.NewInt(-987654321)},
+		{name: "big_positive", scale: 10, unscaled: bigValue},
+		{name: "big_negative", scale: 10, unscaled: new(big.Int).Neg(bigValue)},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := New(WithXlang(true), WithCompatible(false))
+			buf := NewByteBuffer(nil)
+			writeValidDecimalParts(buf, tc.scale, tc.unscaled)
+			wantIndex := buf.WriterIndex()
+			buf.WriteByte(0x7f)
+
+			f.readCtx.SetData(buf.Bytes())
+			skipValue(
+				f.readCtx,
+				FieldDef{typeSpec: NewSimpleTypeSpec(DECIMAL), nullable: true},
+				false,
+				false,
+				nil,
+			)
+			require.NoError(t, f.readCtx.CheckError())
+			require.Equal(t, wantIndex, f.readCtx.Buffer().ReaderIndex())
+			require.Equal(t, byte(0x7f), f.readCtx.Buffer().ReadByte(f.readCtx.Err()))
+		})
+	}
+}
+
+type skipDecimalWriter struct {
+	A int32
+	D Decimal
+	Z int32
+}
+
+type skipDecimalReader struct {
+	A int32
+	Z int32
+}
+
+func TestCompatibleReaderSkipsRemovedDecimalField(t *testing.T) {
+	writer := New(WithXlang(true), WithCompatible(true))
+	require.NoError(t, writer.RegisterStructByName(skipDecimalWriter{}, "test.SkipDecimal"))
+	reader := New(WithXlang(true), WithCompatible(true))
+	require.NoError(t, reader.RegisterStructByName(skipDecimalReader{}, "test.SkipDecimal"))
+
+	unscaled := big.NewInt(12345)
+	data, err := writer.Serialize(&skipDecimalWriter{A: 7, D: NewDecimal(unscaled, 2), Z: 9})
+	require.NoError(t, err)
+
+	var out skipDecimalReader
+	require.NoError(t, reader.Deserialize(data, &out))
+	require.Equal(t, skipDecimalReader{A: 7, Z: 9}, out)
 }

@@ -761,6 +761,9 @@ func skipValue(ctx *ReadContext, fieldDef FieldDef, readRefFlag bool, isField bo
 		}
 		ctx.buffer.Skip(size, err)
 
+	case DECIMAL:
+		_, _ = readDecimalParts(ctx)
+
 	// Date/Time types
 	case DATE:
 		if ctx.TypeResolver().IsXlang() {
